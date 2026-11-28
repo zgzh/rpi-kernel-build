@@ -89,8 +89,10 @@ jobs:
       - name: Build RPi Boot Configurator Deb
         run: |
           PKG_DIR="rpi-boot-configurator"
+          rm -rf ${PKG_DIR}
           mkdir -p ${PKG_DIR}/DEBIAN
           mkdir -p ${PKG_DIR}/etc/initramfs-tools/conf.d
+          mkdir -p ${PKG_DIR}/etc/kernel/postinst.d
 
           cat << 'EOF_CONF' > ${PKG_DIR}/etc/initramfs-tools/conf.d/99-rpi-modules.conf
           MODULES=most
@@ -117,6 +119,50 @@ jobs:
           exit 0
           EOF_PRE
 
+          cat << 'EOF_HOOK' > ${PKG_DIR}/etc/kernel/postinst.d/99-rpi-boot-sync
+          #!/bin/bash
+          set -e
+
+          VER="$1"
+          [ -z "$VER" ] && exit 0
+
+          BOOT_DIR="/boot/firmware"
+          [ ! -d "$BOOT_DIR" ] && BOOT_DIR="/boot"
+          CONFIG_FILE="${BOOT_DIR}/config.txt"
+          [ ! -f "$CONFIG_FILE" ] && exit 0
+
+          SRC_VMLINUZ=""
+          if [ -f "/boot/vmlinuz-${VER}" ]; then
+            SRC_VMLINUZ="/boot/vmlinuz-${VER}"
+          elif [ -f "/boot/firmware/vmlinuz-${VER}" ]; then
+            SRC_VMLINUZ="/boot/firmware/vmlinuz-${VER}"
+          fi
+          [ -z "$SRC_VMLINUZ" ] && exit 0
+
+          SRC_INITRD=""
+          if [ -f "/boot/initrd.img-${VER}" ]; then
+            SRC_INITRD="/boot/initrd.img-${VER}"
+          elif [ -f "/boot/firmware/initrd.img-${VER}" ]; then
+            SRC_INITRD="/boot/firmware/initrd.img-${VER}"
+          fi
+          [ -z "$SRC_INITRD" ] && exit 0
+
+          KNAME="vmlinuz-${VER}"
+          INITRD_NAME="initrd.img-${VER}"
+
+          if [ "$BOOT_DIR" = "/boot/firmware" ]; then
+            cp -f "$SRC_VMLINUZ" "${BOOT_DIR}/${KNAME}"
+            cp -f "$SRC_INITRD" "${BOOT_DIR}/${INITRD_NAME}"
+          fi
+
+          cp -f "$CONFIG_FILE" "${CONFIG_FILE}.bak"
+          sed -i '/^kernel=/d' "$CONFIG_FILE"
+          sed -i '/^initramfs /d' "$CONFIG_FILE"
+          echo "kernel=${KNAME}" >> "$CONFIG_FILE"
+          echo "initramfs ${INITRD_NAME} followkernel" >> "$CONFIG_FILE"
+          exit 0
+          EOF_HOOK
+
           cat << 'EOF_POST' > ${PKG_DIR}/DEBIAN/postinst
           #!/bin/bash
           set -e
@@ -125,20 +171,26 @@ jobs:
               [ ! -d "$BOOT_DIR" ] && BOOT_DIR="/boot"
               LATEST_VMLINUZ=$(ls -t /boot/vmlinuz-* 2>/dev/null | head -n 1 | xargs basename || true)
               LATEST_INITRD=$(ls -t /boot/initrd.img-* 2>/dev/null | head -n 1 | xargs basename || true)
-              [ -n "$LATEST_VMLINUZ" ] && [ -f "/boot/${LATEST_VMLINUZ}" ] && cp "/boot/${LATEST_VMLINUZ}" "${BOOT_DIR}/"
-              CONFIG_FILE="${BOOT_DIR}/config.txt"
-              if [ -f "$CONFIG_FILE" ] && [ -n "$LATEST_VMLINUZ" ]; then
-                  sed -i '/^kernel=/d' "$CONFIG_FILE"
-                  sed -i '/^initramfs /d' "$CONFIG_FILE"
-                  echo "kernel=${LATEST_VMLINUZ}" >> "$CONFIG_FILE"
-                  [ -n "$LATEST_INITRD" ] && [ -f "/boot/${LATEST_INITRD}" ] && echo "initramfs ${LATEST_INITRD} followkernel" >> "$CONFIG_FILE"
+              if [ -n "$LATEST_VMLINUZ" ] && [ -f "/boot/${LATEST_VMLINUZ}" ]; then
+                [ "$BOOT_DIR" = "/boot/firmware" ] && cp -f "/boot/${LATEST_VMLINUZ}" "${BOOT_DIR}/"
+                LATEST_VER="${LATEST_VMLINUZ#vmlinuz-}"
+                if [ -x /etc/kernel/postinst.d/99-rpi-boot-sync ]; then
+                  /etc/kernel/postinst.d/99-rpi-boot-sync "$LATEST_VER" || true
+                elif [ -f "${BOOT_DIR}/config.txt" ]; then
+                  cp -f "${BOOT_DIR}/config.txt" "${BOOT_DIR}/config.txt.bak"
+                  sed -i '/^kernel=/d' "${BOOT_DIR}/config.txt"
+                  sed -i '/^initramfs /d' "${BOOT_DIR}/config.txt"
+                  echo "kernel=${LATEST_VMLINUZ}" >> "${BOOT_DIR}/config.txt"
+                  [ -n "$LATEST_INITRD" ] && [ -f "/boot/${LATEST_INITRD}" ] && echo "initramfs ${LATEST_INITRD} followkernel" >> "${BOOT_DIR}/config.txt"
+                fi
               fi
           fi
           exit 0
           EOF_POST
 
-          chmod +x ${PKG_DIR}/DEBIAN/preinst
-          chmod +x ${PKG_DIR}/DEBIAN/postinst
+          chmod 0755 ${PKG_DIR}/DEBIAN/preinst
+          chmod 0755 ${PKG_DIR}/DEBIAN/postinst
+          chmod 0755 ${PKG_DIR}/etc/kernel/postinst.d/99-rpi-boot-sync
           dpkg-deb --build ${PKG_DIR}
           mkdir -p deb_output
           mv ${PKG_DIR}.deb deb_output/
