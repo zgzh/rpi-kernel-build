@@ -26,8 +26,16 @@ jobs:
         id: check
         run: |
           git remote add upstream https://github.com/raspberrypi/linux.git
-          BRANCH_NAME=${GITHUB_REF#refs/heads/}
-          git fetch upstream $BRANCH_NAME
+          if [ "${{ github.event_name }}" == "push" ]; then
+            BRANCH_NAME="${GITHUB_REF#refs/heads/}"
+          else
+            BRANCH_NAME="$(git rev-parse --abbrev-ref HEAD)"
+            if [ -z "$BRANCH_NAME" ] || [ "$BRANCH_NAME" == "HEAD" ]; then
+              BRANCH_NAME="rpi-6.18.y"
+            fi
+          fi
+          echo "Checking upstream branch: $BRANCH_NAME (event: ${{ github.event_name }})"
+          git fetch upstream "$BRANCH_NAME"
           if [ "$(git rev-parse HEAD)" != "$(git rev-parse upstream/$BRANCH_NAME)" ] || [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
             echo "has_changes=true" >> $GITHUB_OUTPUT
           else
@@ -59,8 +67,16 @@ jobs:
 
       - name: Clone Upstream Kernel Source
         run: |
-          BRANCH_NAME=${GITHUB_REF#refs/heads/}
-          git clone --depth=1 https://github.com/raspberrypi/linux.git -b $BRANCH_NAME ../linux-src
+          if [ "${{ github.event_name }}" == "push" ]; then
+            BRANCH_NAME="${GITHUB_REF#refs/heads/}"
+          else
+            BRANCH_NAME="$(git rev-parse --abbrev-ref HEAD)"
+            if [ -z "$BRANCH_NAME" ] || [ "$BRANCH_NAME" == "HEAD" ]; then
+              BRANCH_NAME="rpi-6.18.y"
+            fi
+          fi
+          echo "Cloning upstream branch: $BRANCH_NAME"
+          git clone --depth=1 https://github.com/raspberrypi/linux.git -b "$BRANCH_NAME" ../linux-src
 
       - name: Install Dependencies & Toolchain
         run: |
@@ -209,3 +225,17 @@ jobs:
           name: "Raspberry Pi ${{ matrix.board_num }} Kernel (Individual DEBs)"
           files: |
             deb_output/*.deb
+
+      - name: Keep Latest N Releases per Board
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP_COUNT: "3"
+        run: |
+          PREFIX="kernel-${{ matrix.board }}-deb-"
+          TAGS=$(gh release list --limit 200 --json tagName,createdAt \
+            --jq "[.[] | select(.tagName | startswith(\"${PREFIX}\"))] | sort_by(.createdAt) | reverse | .[$KEEP_COUNT:][].tagName")
+
+          for tag in $TAGS; do
+            echo "Deleting old release and tag: $tag"
+            gh release delete "$tag" --yes --cleanup-tag || true
+          done
