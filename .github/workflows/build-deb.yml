@@ -120,6 +120,8 @@ jobs:
           Section: utils
           Priority: optional
           Architecture: all
+          Conflicts: rpi-boot-configurator-pi4, rpi-boot-configurator-pi5
+          Replaces: rpi-boot-configurator-pi4, rpi-boot-configurator-pi5
           Maintainer: RPi Builder <noreply@github.com>
           Description: Automated boot config and initramfs safeguard for Raspberry Pi ${{ matrix.board_num }}
           EOF_CTRL
