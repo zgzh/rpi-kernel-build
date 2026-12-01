@@ -6,7 +6,8 @@
 1. 内核镜像文件: /boot/firmware/vmlinuz-* (放置自研交叉编译内核镜像)
 2. 引导配置文件: /boot/firmware/config.txt (自动写入 kernel 及 initrd 引导项)
 3. Initramfs 防护: /etc/initramfs-tools/conf.d/99-rpi-modules.conf (锁定 MODULES=most，彻底防止 initramfs 报错)
-4. Dpkg 包管理优先级: 带有 99: Epoch 前缀，压制官方源升级
+4. Dpkg 包管理优先级: 带有 99: Epoch 前缀，避免树莓派官方源自动覆盖升级
+5. 
 
 ## 二、 Release 页面独立 .deb 包
 - linux-image-*-v8+_arm64.deb (核心内核镜像，必需)
